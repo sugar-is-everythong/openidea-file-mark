@@ -3,9 +3,9 @@
 //! One mark is one line of text on one path. A project's notes are kept in
 //! `file-mark.json` at its root, so they sit with the code they describe: they
 //! can be committed, ignored, or edited by hand, and they come back with a
-//! clone. The `file-marks` tool window lists every mark of every open project,
-//! narrowed by a word and shown either top to bottom or along the file
-//! structure.
+//! clone. The `file-marks` tool window lists every mark of the project its own
+//! window has open, narrowed by a word and shown either top to bottom or along
+//! the file structure.
 //!
 //! A mark is the note only. The tree of the IDE this plugin runs against keeps
 //! one decoration record per file per plugin, and each call writes a whole one,
@@ -66,7 +66,9 @@ impl Plugin for FileMarks {
 
     fn run_command(&mut self, id: &str, ctx: &Invocation, arg: Option<&str>) -> Result<Option<String>, Error> {
         match id {
-            "add-remark" => self.add_remark(ctx, arg),
+            // One box for both sides: the tree's menu calls it adding, a row of
+            // the panel calls it editing, and each answers with what is there.
+            "add-remark" | "edit-remark" => self.add_remark(ctx, arg),
             "clear-mark" => self.clear(ctx, arg),
             _ => Err(Error::NotFound(format!("command {id}"))),
         }
@@ -74,11 +76,11 @@ impl Plugin for FileMarks {
 }
 
 impl Views for FileMarks {
-    fn render(&mut self, view: &str, _viewport: Option<Viewport>, _ctx: &Invocation) -> Result<View, Error> {
+    fn render(&mut self, view: &str, _viewport: Option<Viewport>, ctx: &Invocation) -> Result<View, Error> {
         if view != VIEW {
             return Err(Error::NotFound(format!("view {view}")));
         }
-        let all = listed()?;
+        let all = listed(ctx)?;
         let shown: Vec<&Entry> = all.iter().filter(|entry| self.matches(entry)).collect();
         let mut view = if all.is_empty() {
             View::message("No marks yet.\n\nRight-click a file or folder in the project tree\nand pick File Marks.")
@@ -139,11 +141,17 @@ impl Views for FileMarks {
                 self.flat = !self.flat;
                 host::refresh_view(VIEW);
             }
+            // A fold hides rows that are all already in the body: what is open is
+            // the `expanded` flag of the render, and the window reads that back
+            // instead of keeping its own, so recording the fold draws nothing
+            // until it is asked for again.
             ViewEvent::Expand(key) => {
                 self.closed.remove(&key);
+                host::refresh_view(VIEW);
             }
             ViewEvent::Collapse(key) => {
                 self.closed.insert(key);
+                host::refresh_view(VIEW);
             }
             _ => {}
         }
@@ -174,6 +182,9 @@ impl FileMarks {
         book.save(&project)?;
         let named = named(&project, &paths);
         redraw(Some((&project, &book)))?;
+        // `redraw` puts the note back on the tree; the panel lists the file the
+        // command just wrote, so it has to be asked for again to show it.
+        host::refresh_view(VIEW);
         Ok(Some(if text.is_empty() {
             format!("Took the remark off {named}.")
         } else {
@@ -196,6 +207,7 @@ impl FileMarks {
             book.save(&project)?;
         }
         redraw(Some((&project, &book)))?;
+        host::refresh_view(VIEW);
         let named = named(&project, &paths);
         Ok(Some(if cleared == 0 {
             format!("{named} carries no mark.")
@@ -385,14 +397,14 @@ fn answered_stale(path: &str) -> Option<String> {
     STALE.with(|stale| stale.borrow().get(path).cloned())
 }
 
-/// Every mark of every open project, grouped by project and then in path order.
-fn listed() -> Result<Vec<Entry>, Error> {
-    let mut all = Vec::new();
-    for project in host::projects()? {
-        all.extend(marks(&project)?);
-    }
-    all.sort_by(|a, b| (&a.project, &a.rel).cmp(&(&b.project, &b.rel)));
-    Ok(all)
+/// The marks of the project this window has open, in path order. The panel is
+/// a window's own, and so is the render that fills it: what another open
+/// project holds belongs to that window's list, not to rows in here.
+fn listed(ctx: &Invocation) -> Result<Vec<Entry>, Error> {
+    let Some(project) = ctx.project() else {
+        return Ok(Vec::new());
+    };
+    marks(&project)
 }
 
 /// Re-applies every mark of every open project, read from the files that hold them.
@@ -453,18 +465,135 @@ fn apply(entry: &Entry) {
     let _ = host::set_file_note(&entry.path, SET, &entry.remark, None);
 }
 
+/// A row's icon: a folder, or the glyph the IDE draws for a file of that name.
+fn row_icon(name: &str, folder: bool) -> &'static str {
+    if folder {
+        "folder"
+    } else {
+        file_icon(name)
+    }
+}
+
+/// The IDE's own glyph for a file name. Nothing in the plugin API answers this:
+/// the table the project tree reads lives in the front end, so this is the part
+/// of it a mark is likely to need, in the front end's icon names and with its
+/// rules — the whole name before the extension, a two-part extension before a
+/// single one, a language with no glyph of its own drawn as code, and a name
+/// with no extension at all as text.
+fn file_icon(name: &str) -> &'static str {
+    let lower = name.to_lowercase();
+    if let Some(icon) = pick(&NAMED, &lower) {
+        return icon;
+    }
+    let Some(dot) = lower.rfind('.') else {
+        return "file-text";
+    };
+    if dot == 0 {
+        return "file-text";
+    }
+    let ext = &lower[dot + 1..];
+    let before = lower[..dot].rfind('.').filter(|prev| *prev > 0).map(|prev| &lower[prev + 1..]);
+    before
+        .and_then(|parts| pick(&TYPES, parts))
+        .or_else(|| pick(&TYPES, ext))
+        .unwrap_or_else(|| if CODE.contains(&ext) { "file-code" } else { "file-unknown" })
+}
+
+/// The icon of the first table whose keys hold `name`.
+fn pick(table: &[(&'static str, &'static [&'static str])], name: &str) -> Option<&'static str> {
+    table.iter().find(|(_, keys)| keys.contains(&name)).map(|(icon, _)| *icon)
+}
+
+/// Names the IDE gives a glyph of their own, whatever their extension is.
+const NAMED: &[(&str, &[&str])] = &[
+    ("file-cargo", &["cargo.toml"]),
+    ("file-cargo-lock", &["cargo.lock"]),
+    ("file-npm", &["package.json"]),
+    ("file-lock", &["package-lock.json", "pnpm-lock.yaml", "bun.lockb", "deno.lock", "go.sum"]),
+    ("file-gomod", &["go.mod"]),
+    ("file-gowork", &["go.work"]),
+    ("file-pyproject", &["pyproject.toml"]),
+    ("file-docker", &["dockerfile", "containerfile"]),
+    ("file-makefile", &["makefile", "gnumakefile"]),
+    ("file-ignored", &[".gitignore", ".dockerignore", ".npmignore", ".prettierignore", ".editorconfig"]),
+    ("file-git", &[".gitattributes", ".gitmodules", ".mailmap"]),
+];
+
+/// Extensions to the glyph of that type.
+const TYPES: &[(&str, &[&str])] = &[
+    ("file-rust", &["rs"]),
+    ("file-toml", &["toml"]),
+    ("file-json", &["json", "jsonc", "json5", "jsonl", "geojson", "webmanifest", "code-workspace"]),
+    ("file-md", &["md", "markdown", "mdx", "mkd"]),
+    ("file-yaml", &["yaml", "yml"]),
+    ("file-lock", &["lock", "lockb"]),
+    ("file-text", &["txt", "text"]),
+    ("file-log", &["log"]),
+    ("file-csv", &["csv", "tsv"]),
+    ("file-html", &["html", "htm"]),
+    ("file-css", &["css", "pcss", "postcss"]),
+    ("file-scss", &["scss"]),
+    ("file-sass", &["sass"]),
+    ("file-less", &["less"]),
+    ("file-js", &["js", "mjs", "cjs"]),
+    ("file-jsx", &["jsx"]),
+    ("file-ts", &["ts", "mts", "cts"]),
+    ("file-tsx", &["tsx"]),
+    ("file-vue", &["vue"]),
+    ("file-svelte", &["svelte"]),
+    ("file-go", &["go", "gotmpl", "tmpl"]),
+    ("file-python", &["py", "pyi", "pyw", "pyx"]),
+    ("file-java", &["java"]),
+    ("file-kotlin", &["kt", "kts"]),
+    ("file-gradle", &["gradle", "gradle.kts"]),
+    ("file-scala", &["scala", "sc", "sbt"]),
+    ("file-c", &["c"]),
+    ("file-h", &["h", "hpp", "hh", "hxx"]),
+    ("file-cpp", &["cpp", "cc", "cxx", "ipp", "tpp", "inl"]),
+    ("file-csharp", &["cs", "csx"]),
+    ("file-fsharp", &["fs", "fsi", "fsx"]),
+    ("file-swift", &["swift"]),
+    ("file-objc", &["m", "mm"]),
+    ("file-php", &["php"]),
+    ("file-perl", &["pl", "pm"]),
+    ("file-ruby", &["rb", "rake", "erb", "gemspec"]),
+    ("file-lua", &["lua"]),
+    ("file-zig", &["zig", "zon"]),
+    ("file-dart", &["dart"]),
+    ("file-shell", &["sh", "bash", "zsh", "fish", "ksh"]),
+    ("file-windows", &["bat", "cmd", "exe"]),
+    ("file-powershell", &["ps1", "psm1", "psd1"]),
+    ("file-xml", &["xml", "xsl", "xslt", "plist", "xaml", "resx", "pom"]),
+    ("file-sql", &["sql"]),
+    ("file-proto", &["proto"]),
+    ("file-image", &["png", "jpg", "jpeg", "gif", "svg", "webp", "ico", "icns", "bmp"]),
+    ("file-archive", &["zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "jar"]),
+    ("file-config", &["ini", "cfg", "conf", "properties", "desktop", "service"]),
+    ("file-dotenv", &["env"]),
+    ("file-pdf", &["pdf"]),
+    ("file-word", &["doc", "docx", "rtf", "odt"]),
+    ("file-patch", &["patch", "diff"]),
+    ("file-font", &["ttf", "otf", "woff", "woff2"]),
+    ("file-binary", &["wasm", "so", "dylib", "dll", "o", "a", "bin", "class"]),
+    ("file-nix", &["nix"]),
+    ("file-hcl", &["hcl", "tf", "tfvars"]),
+    ("file-rst", &["rst"]),
+    ("file-asciidoc", &["adoc", "asciidoc"]),
+    ("file-latex", &["tex", "sty", "cls", "bib"]),
+];
+
+/// Languages the IDE has no glyph for, which are drawn as code.
+const CODE: &[&str] = &["nim", "wit", "wat", "sol", "v", "sv"];
+
 /// One row per mark, top to bottom: the note first, the place it marks after
 /// it, so a scan of the list reads what was said before where.
 fn flat(entries: &[&Entry]) -> Vec<TreeItem> {
-    // A list of one project needs no project in front of every path.
-    let many = entries.iter().map(|entry| entry.project.as_str()).collect::<BTreeSet<_>>().len() > 1;
     entries
         .iter()
         .map(|entry| {
-            let place = if many { format!("{}/{}", entry.project, entry.rel) } else { entry.rel.clone() };
             TreeItem::new(&view_key(MARK, &entry.path), &entry.remark)
-                .icon(if entry.dir { "folder" } else { "file" })
-                .detail(&place)
+                .icon(row_icon(&base_name(&entry.rel), entry.dir))
+                .detail(&entry.rel)
         })
         .collect()
 }
@@ -491,7 +620,19 @@ fn tree(entries: &[&Entry], closed: &BTreeSet<String>) -> Vec<TreeItem> {
         let leaf = rows.open(&entry.path, label, entry.dir, Some(parent));
         rows.items[leaf].detail = Some(entry.remark.clone());
     }
-    rows.items
+    // Only a row with a row under it is opened by the window: an expandable row
+    // with nothing beneath it reads as a folder whose children have not arrived
+    // yet, and the wait for them never ends. A marked folder with no marked
+    // inside it is that row.
+    let mut items = rows.items;
+    let parents = items.iter().filter_map(|item| item.parent.clone()).collect::<BTreeSet<_>>();
+    for item in &mut items {
+        if !parents.contains(&item.key) {
+            item.expandable = false;
+            item.expanded = false;
+        }
+    }
+    items
 }
 
 /// The rows of the tree, each keyed by the path it stands for.
@@ -513,7 +654,7 @@ impl Rows<'_> {
         }
         let key = if self.marked.contains(path) { view_key(MARK, path) } else { view_key(DIR, path) };
         let parent = parent.map(|index| self.items[index].key.clone());
-        let mut item = TreeItem::new(&key, label).icon(if folder { "folder" } else { "file" });
+        let mut item = TreeItem::new(&key, label).icon(row_icon(label, folder));
         // A closed folder still lists its marks: they are all already here.
         if folder {
             item = item.expandable(!self.closed.contains(&key));
@@ -712,6 +853,11 @@ mod tests {
             notes("/project").as_deref(),
             Some("{\n  \"version\": 1,\n  \"marks\": {\n    \"src/main.rs\": \"the entry point\"\n  }\n}\n")
         );
+        // The panel is not left to catch up on the next switch: the command
+        // that wrote the note asked for it again.
+        assert_eq!(host.refreshed_views(), vec![VIEW.to_owned()]);
+        let items = rows(&plugin.render(VIEW, None, &host.invocation()).unwrap());
+        assert!(items.iter().any(|item| item.detail.as_deref() == Some("the entry point")), "and the new mark is in it");
     }
 
     #[test]
@@ -765,6 +911,7 @@ mod tests {
         assert_eq!(out.as_deref(), Some("Cleared 1 mark from src/main.rs."));
         assert_eq!(kept("/project", "src/main.rs"), None);
         assert_eq!(remark(&host, MAIN), None);
+        assert_eq!(host.refreshed_views().len(), 2, "the panel is asked again for a mark coming off too");
 
         let before = notes("/project");
         let out = plugin.run_command("clear-mark", &host.invocation(), None).unwrap();
@@ -1021,7 +1168,7 @@ mod tests {
     }
 
     #[test]
-    fn a_flat_list_of_several_projects_says_which_project_each_place_is_in() {
+    fn the_list_holds_this_window_s_project_and_no_other() {
         let host = install();
         host.add_file(MAIN, "x");
         host.add_file("/other/b.rs", "x");
@@ -1032,11 +1179,16 @@ mod tests {
         show_flat(&mut plugin, &host);
 
         let items = rows(&plugin.render(VIEW, None, &host.invocation()).unwrap());
-        assert_eq!(items.len(), 2);
+        assert_eq!(items.len(), 1, "another open project is that window's list");
+        assert_eq!(items[0].label, "mine");
+        assert_eq!(items[0].detail.as_deref(), Some("src/main.rs"), "one project needs no name in front");
+
+        // The same panel rooted in the other window lists that project instead.
+        host.set_project_root(Some("/other"));
+        let items = rows(&plugin.render(VIEW, None, &host.invocation()).unwrap());
+        assert_eq!(items.len(), 1);
         assert_eq!(items[0].label, "theirs");
-        assert_eq!(items[0].detail.as_deref(), Some("other/b.rs"));
-        assert_eq!(items[1].label, "mine");
-        assert_eq!(items[1].detail.as_deref(), Some("project/src/main.rs"));
+        assert_eq!(items[0].detail.as_deref(), Some("b.rs"));
     }
 
     #[test]
@@ -1065,6 +1217,21 @@ mod tests {
     }
 
     #[test]
+    fn a_marked_folder_with_nothing_marked_inside_it_is_not_openable() {
+        let host = install();
+        host.add_dir("/project/sdk/openidea-plugin");
+        seed(&host, "/project", &[("sdk/openidea-plugin", "keep out")]);
+        let mut plugin = FileMarks::default();
+
+        let items = rows(&plugin.render(VIEW, None, &host.invocation()).unwrap());
+        let marked = items.iter().find(|item| item.key == view_key(MARK, "/project/sdk/openidea-plugin")).unwrap();
+        assert_eq!(marked.detail.as_deref(), Some("keep out"));
+        assert!(!marked.expandable, "nothing is under it: opening it would wait for children forever");
+        let sdk = items.iter().find(|item| item.key == view_key(DIR, "/project/sdk")).unwrap();
+        assert!(sdk.expandable, "the folder it sits in still holds it");
+    }
+
+    #[test]
     fn a_closed_folder_stays_closed_and_its_marks_are_listed_when_opened() {
         let host = install();
         host.add_file(MAIN, "x");
@@ -1073,13 +1240,37 @@ mod tests {
         let src = view_key(DIR, "/project/src");
 
         plugin.handle(VIEW, ViewEvent::Collapse(src.clone()), &host.invocation()).unwrap();
+        // The window holds no open state of its own, so a fold that is only
+        // recorded is a fold that is never drawn.
+        assert_eq!(host.refreshed_views(), vec![VIEW.to_owned()], "the fold asks for a redraw");
         let items = rows(&plugin.render(VIEW, None, &host.invocation()).unwrap());
         let folder = items.iter().find(|item| item.key == src).unwrap();
         assert!(folder.expandable && !folder.expanded);
 
         plugin.handle(VIEW, ViewEvent::Expand(src.clone()), &host.invocation()).unwrap();
+        assert_eq!(host.refreshed_views(), vec![VIEW.to_owned(), VIEW.to_owned()], "so does the unfold");
         let items = rows(&plugin.render(VIEW, None, &host.invocation()).unwrap());
         assert!(items.iter().find(|item| item.key == src).unwrap().expanded);
+    }
+
+    #[test]
+    fn a_row_carries_the_glyph_the_ide_draws_for_that_kind_of_file() {
+        assert_eq!(file_icon("main.rs"), "file-rust");
+        assert_eq!(file_icon("CARGO.TOML"), "file-cargo", "the name is read before the extension");
+        assert_eq!(file_icon("build.gradle.kts"), "file-gradle", "and two parts before one");
+        assert_eq!(file_icon(".gitignore"), "file-ignored", "a leading dot is no extension");
+        assert_eq!(file_icon("interface.wit"), "file-code", "a language the IDE has no glyph for");
+        assert_eq!(file_icon("LICENSE"), "file-text", "a name with no extension is text");
+        assert_eq!(file_icon("mystery.qqq"), "file-unknown");
+        assert_eq!(row_icon("src", true), "folder", "a folder row is a folder whatever it is called");
+
+        let host = install();
+        host.add_file(MAIN, "x");
+        seed(&host, "/project", &[("src/main.rs", "keep out")]);
+        let mut plugin = FileMarks::default();
+        let items = rows(&plugin.render(VIEW, None, &host.invocation()).unwrap());
+        assert_eq!(items[0].icon.as_deref(), Some("folder"), "the project root");
+        assert_eq!(items[2].icon.as_deref(), Some("file-rust"), "the mark itself");
     }
 
     #[test]
@@ -1196,6 +1387,19 @@ mod tests {
 
         plugin.handle(VIEW, ViewEvent::Activate(view_key(MARK, MAIN)), &host.invocation()).unwrap();
         assert_eq!(open_paths(), [MAIN]);
+    }
+
+    #[test]
+    fn a_row_of_the_panel_edits_the_remark_it_stands_for() {
+        let host = install();
+        host.add_file(MAIN, "x");
+        seed(&host, "/project", &[("src/main.rs", "keep out")]);
+        let mut plugin = FileMarks::default();
+
+        host.answer_next_prompt(Some(&["settled"]));
+        let out = plugin.run_command("edit-remark", &host.invocation(), Some(&view_key(MARK, MAIN))).unwrap();
+        assert_eq!(out.as_deref(), Some("Remark on src/main.rs: settled"));
+        assert_eq!(remark(&host, MAIN).as_deref(), Some("settled"));
     }
 
     #[test]
