@@ -482,7 +482,7 @@ fn row_icon(name: &str, folder: bool) -> &'static str {
 /// with no extension at all as text.
 fn file_icon(name: &str) -> &'static str {
     let lower = name.to_lowercase();
-    if let Some(icon) = pick(&NAMED, &lower) {
+    if let Some(icon) = pick(NAMED, &lower) {
         return icon;
     }
     let Some(dot) = lower.rfind('.') else {
@@ -494,8 +494,8 @@ fn file_icon(name: &str) -> &'static str {
     let ext = &lower[dot + 1..];
     let before = lower[..dot].rfind('.').filter(|prev| *prev > 0).map(|prev| &lower[prev + 1..]);
     before
-        .and_then(|parts| pick(&TYPES, parts))
-        .or_else(|| pick(&TYPES, ext))
+        .and_then(|parts| pick(TYPES, parts))
+        .or_else(|| pick(TYPES, ext))
         .unwrap_or_else(|| if CODE.contains(&ext) { "file-code" } else { "file-unknown" })
 }
 

@@ -128,5 +128,5 @@ before packaging.
 Install it through Settings › Plugins › Install from Disk — the plugin folder, a
 `.zip` of it (`plugin.toml` and `dist/plugin.wasm` at the root, `target/` and
 `sdk/` left out), or the signed
-`sugar-is-everythong.file-marks-0.1.1.oiplugin` from a release.
+`sugar-is-everythong.file-marks-0.1.2.oiplugin` from a release.
 See the [plugin guide](https://github.com/l0ng-ai/openidea/blob/main/plugins/README.md).
