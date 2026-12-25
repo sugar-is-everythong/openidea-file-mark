@@ -1,15 +1,15 @@
-package openidea:plugin@1.10.0;
+package openidea:plugin@1.26.0;
 
 /// Files outside the open projects: the configuration of the program a
 /// plugin integrates with, a tool installed elsewhere, a licence file.
 ///
 /// A plugin's own WASI has no preopened directory. Every path outside its
-/// own `plugin-dir` is checked against its `fs.read:<path>` (reading) or
-/// `fs.write:<path>`
-/// (writing; it doesn't imply reading) grants; without one covering the path a
-/// call returns `denied` naming the capability the manifest has to declare. A
-/// file inside a project is `workspace.project.read-file` / `write-file`.
-/// `path` is absolute, or starts with `~/` for the user's home.
+/// own `plugin-dir` and install directory is checked against its
+/// `fs.read:<path>` (reading) or `fs.write:<path>` (writing; it doesn't imply
+/// reading) grants; without one covering the path a call returns `denied`
+/// naming the capability the manifest has to declare. The install directory is
+/// read-only. A file inside a project is `workspace.project.read-file` /
+/// `write-file`. `path` is absolute, or starts with `~/` for the user's home.
 interface fs {
     use types.{error};
     use workspace.{file-kind, file-stat};
@@ -26,6 +26,20 @@ interface fs {
 
     /// The bytes of a file (images, class files, archives), at most 16 MiB.
     read-bytes: func(path: string) -> result<list<u8>, error>;
+
+    /// A bounded slice of a file on disk.
+    record byte-range {
+        /// Byte offset of the returned data, clamped to the file size.
+        offset: u64,
+        data: list<u8>,
+        /// Size of the opened file before reading.
+        size: u64,
+    }
+
+    /// Reads up to `max` bytes from `offset` using the same grants as
+    /// `read-bytes`. Each call returns at most 16 MiB. The file may be larger.
+    /// At or beyond EOF, returns no bytes and clamps the offset to the size.
+    read-range: func(path: string, offset: u64, max: u32) -> result<byte-range, error>;
 
     /// Metadata of an existing path, as `project.stat` reports it; a missing
     /// path is `not-found`.

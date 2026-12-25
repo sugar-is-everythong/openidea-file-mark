@@ -1,0 +1,18 @@
+{
+  "File Marks": "文件標記",
+  "Add Remark…": "新增備註…",
+  "Edit Remark…": "編輯備註…",
+  "Clear Remark": "清除備註",
+  "Add Icon…": "新增圖示…",
+  "Show the remark in the tab's tooltip": "標籤懸浮提示顯示備註",
+  "The tooltip of a marked file's editor tab shows its path and, under it, the remark.": "有備註的檔案，編輯器標籤的懸浮提示裡顯示路徑，備註在下一行。",
+  "Replace the tab's name with the remark": "標籤名稱替換成備註",
+  "A marked file's editor tab is named by its remark instead of its file name. Takes precedence over appending.": "有備註的檔案，編輯器標籤用備註代替檔案名稱；優先於「標籤後接備註」。",
+  "Append the remark after the tab's name": "標籤名稱後面接備註",
+  "A marked file's editor tab reads as its file name, then the remark.": "有備註的檔案，編輯器標籤顯示為檔案名稱，後面跟備註。",
+  "Only to store the remarks; it edits just one file.": "僅僅為了儲存備註內容，只編輯了一個檔案",
+  "Settings": "設定",
+  "The File Marks panel, listing a project's remarks as a tree.": "檔案標記面板，以樹形列出專案的全部備註。",
+  "A marked file's editor tab: the remark after its name, and the path and the remark in its tooltip.": "有備註的檔案標籤：標籤名稱後面接備註，懸浮提示裡顯示路徑和備註。",
+  "The plugin's settings: the remark in the tab's tooltip, the tab's name replaced by the remark, the remark appended after the tab's name.": "外掛設定：標籤懸浮提示顯示備註、標籤名稱替換成備註、標籤名稱後面接備註。"
+}

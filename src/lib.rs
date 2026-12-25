@@ -15,9 +15,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use openidea_plugin::{
+    editor_tab_title::{EditorTabPresentation, EditorTabTitleProvider},
     host, register_plugin,
+    project_view::{NativeNode, ProjectionNode, ProjectViewProvider},
     views::{Body, Button, TreeItem, View, ViewEvent, Viewport, Views},
-    Context, Error, FileKind, FileStat, Invocation, Plugin, Project,
+    Context, Error, Event, EventKind, FileKind, FileStat, Invocation, Plugin, Project,
 };
 use serde::{Deserialize, Serialize};
 
@@ -41,9 +43,16 @@ const DIR: &str = "dir";
 const BTN_FILTER: &str = "filter";
 const BTN_CLEAR_FILTER: &str = "clear-filter";
 const BTN_MODE: &str = "mode";
+const BTN_SETTINGS: &str = "settings";
+/// The IDE's own Project tree, where a row of the panel points.
+const PROJECT_PANE: &str = "project";
 /// A remark is one line of at most this many characters, which is what
 /// [`host::set_file_note`] draws; asking for more would silently lose it.
 const MAX_REMARK: usize = 200;
+/// How a marked file's editor tab reads, as the settings name it.
+const SETTING_TOOLTIP: &str = "tabTooltip";
+const SETTING_TITLE_REPLACE: &str = "tabTitleReplace";
+const SETTING_TITLE_APPEND: &str = "tabTitleAppend";
 
 #[derive(Default)]
 struct FileMarks {
@@ -55,10 +64,13 @@ struct FileMarks {
     closed: BTreeSet<String>,
 }
 
-register_plugin!(FileMarks, views);
+register_plugin!(FileMarks, views, editor_tab_title, project_view);
 
 impl Plugin for FileMarks {
     fn activate(&mut self, _ctx: &Context) -> Result<(), Error> {
+        // A setting that says how a tab reads has to reach the tabs that are
+        // already open.
+        host::subscribe(EventKind::SettingsChanged)?;
         // The notes are in the project's file; what a restart loses is the
         // drawing, so that is all there is to put back.
         refresh()
@@ -71,6 +83,16 @@ impl Plugin for FileMarks {
             "add-remark" | "edit-remark" => self.add_remark(ctx, arg),
             "clear-mark" => self.clear(ctx, arg),
             _ => Err(Error::NotFound(format!("command {id}"))),
+        }
+    }
+
+    fn handle_events(&mut self, events: &[Event], _ctx: &Invocation) {
+        // The host keeps the tab titles it was told, so a setting that changes
+        // them asks every project for them again.
+        if events.iter().any(|event| matches!(event, Event::Other { kind, .. } if kind == "settings-changed")) {
+            for project in host::projects().unwrap_or_default() {
+                let _ = project.refresh_tab_titles(None);
+            }
         }
     }
 }
@@ -102,6 +124,9 @@ impl Views for FileMarks {
         }
         let mode = if self.flat { "Tree" } else { "Flat" };
         view = view.button(Button::new(BTN_MODE, mode).icon(if self.flat { "structure" } else { "list" }));
+        // The settings live in the IDE's own page, which is the only place a
+        // value can be written; this is the way there from the panel.
+        view = view.button(Button::new(BTN_SETTINGS, "Settings").icon("settings"));
         if !all.is_empty() {
             let status = if self.filter.is_empty() {
                 format!("{} mark{}", all.len(), plural(all.len()))
@@ -119,8 +144,14 @@ impl Views for FileMarks {
         }
         match event {
             ViewEvent::Activate(key) => {
+                // A row is a way back to its place in the tree; the pane lists
+                // every project, so a row of another one finds no tree here.
+                if let Some(path) = unkey(&key, MARK).or_else(|| unkey(&key, DIR)) {
+                    let _ = host::select_in_project_view(PROJECT_PANE, &path, None);
+                }
+                // A folder has no editor to open, and a row that is only there
+                // to hold the structure is no mark at all.
                 if let Some(path) = unkey(&key, MARK) {
-                    // A folder has no editor to open; the row is there to walk.
                     if !is_dir(&path) {
                         host::open_editor(&path, None)?;
                     }
@@ -141,6 +172,9 @@ impl Views for FileMarks {
                 self.flat = !self.flat;
                 host::refresh_view(VIEW);
             }
+            ViewEvent::Button(button) if button == BTN_SETTINGS => {
+                host::open_settings(None)?;
+            }
             // A fold hides rows that are all already in the body: what is open is
             // the `expanded` flag of the render, and the window reads that back
             // instead of keeping its own, so recording the fold draws nothing
@@ -157,6 +191,54 @@ impl Views for FileMarks {
         }
         Ok(())
     }
+}
+
+impl ProjectViewProvider for FileMarks {
+    /// The pane the manifest declares only so that the panel may select a row in
+    /// the IDE's own tree: it rearranges nothing.
+    fn modify_children(
+        &mut self,
+        _view_id: &str,
+        _parent: &NativeNode,
+        _children: &[NativeNode],
+        _settings: &str,
+        _ctx: &Invocation,
+    ) -> Option<Vec<ProjectionNode>> {
+        None
+    }
+}
+
+impl EditorTabTitleProvider for FileMarks {
+    /// How a marked file's tab reads, as the settings say: the note under the
+    /// path in its tooltip, and the note in place of or after its name. A
+    /// tooltip of this plugin's own takes the place of the one the IDE draws,
+    /// so the path is kept. The host keeps what it answered until
+    /// [`Project::refresh_tab_titles`] asks again.
+    fn present_tab(&mut self, project: &str, path: &str) -> Option<EditorTabPresentation> {
+        let holder = host::project_of(path)?;
+        if holder.root().ok()? != project {
+            return None;
+        }
+        let remark = Book::load(&holder).ok()?.remark(&holder, path);
+        if remark.is_empty() {
+            return None;
+        }
+        let title = if on(SETTING_TITLE_REPLACE) {
+            Some(remark.clone())
+        } else if on(SETTING_TITLE_APPEND) {
+            Some(format!("{} — {remark}", base_name(path)))
+        } else {
+            None
+        };
+        let tooltip = on(SETTING_TOOLTIP).then(|| format!("{path}\n【{remark}】"));
+        (title.is_some() || tooltip.is_some()).then_some(EditorTabPresentation { title, tooltip })
+    }
+}
+
+/// Whether a setting is on. The host answers with the schema's default; a
+/// mock that was told nothing answers with nothing, so the default is here too.
+fn on(key: &str) -> bool {
+    host::setting_bool(key).unwrap_or(key == SETTING_TOOLTIP)
 }
 
 impl FileMarks {
@@ -182,6 +264,7 @@ impl FileMarks {
         book.save(&project)?;
         let named = named(&project, &paths);
         redraw(Some((&project, &book)))?;
+        refresh_tabs(&project, &paths);
         // `redraw` puts the note back on the tree; the panel lists the file the
         // command just wrote, so it has to be asked for again to show it.
         host::refresh_view(VIEW);
@@ -207,6 +290,7 @@ impl FileMarks {
             book.save(&project)?;
         }
         redraw(Some((&project, &book)))?;
+        refresh_tabs(&project, &paths);
         host::refresh_view(VIEW);
         let named = named(&project, &paths);
         Ok(Some(if cleared == 0 {
@@ -686,6 +770,15 @@ fn targets(ctx: &Invocation, arg: Option<&str>) -> Result<(Project, Vec<String>)
         return Err("select a file or folder first".into());
     }
     Ok((project, paths))
+}
+
+/// Asks the host to ask again about the tabs of the paths just written: it
+/// keeps the tooltip [`EditorTabTitleProvider::present_tab`] answered until
+/// told otherwise, so a note put on or taken off would otherwise stay stale.
+fn refresh_tabs(project: &Project, paths: &[String]) {
+    for path in paths {
+        let _ = project.refresh_tab_titles(Some(&rel_name(project, path)));
+    }
 }
 
 /// How a command names what it acted on: one path by its own name, several by
@@ -1330,7 +1423,7 @@ mod tests {
         let view = plugin.render(VIEW, None, &host.invocation()).unwrap();
         assert!(matches!(view.body, Body::Message(_)));
         let ids: Vec<&str> = view.toolbar.iter().map(|button| button.id.as_str()).collect();
-        assert_eq!(ids, [BTN_FILTER, BTN_CLEAR_FILTER, BTN_MODE], "the way out stays on screen");
+        assert_eq!(ids, [BTN_FILTER, BTN_CLEAR_FILTER, BTN_MODE, BTN_SETTINGS], "the way out stays on screen");
         assert_eq!(view.status.as_deref(), Some("0 of 1 marks match"));
     }
 
@@ -1373,7 +1466,7 @@ mod tests {
     }
 
     #[test]
-    fn a_row_opens_its_file_and_a_folder_row_walks_instead() {
+    fn a_row_points_at_the_tree_and_a_file_row_opens_too() {
         let host = install();
         host.add_file(MAIN, "x");
         host.add_dir("/project/docs");
@@ -1387,6 +1480,15 @@ mod tests {
 
         plugin.handle(VIEW, ViewEvent::Activate(view_key(MARK, MAIN)), &host.invocation()).unwrap();
         assert_eq!(open_paths(), [MAIN]);
+        assert_eq!(
+            host.project_view_selections(),
+            [
+                (PROJECT_PANE.to_owned(), "/project/src".to_owned(), true),
+                (PROJECT_PANE.to_owned(), "/project/docs".to_owned(), true),
+                (PROJECT_PANE.to_owned(), MAIN.to_owned(), true),
+            ],
+            "every row, folder or file, is selected in the tree"
+        );
     }
 
     #[test]
@@ -1429,5 +1531,68 @@ mod tests {
         ));
         let error = plugin.run_command("set-colour", &host.invocation(), None).unwrap_err();
         assert!(matches!(error, Error::NotFound(_)));
+    }
+
+    #[test]
+    fn a_tab_tooltip_is_the_note_of_its_file() {
+        let host = install();
+        host.add_file(MAIN, "fn main() {}\n");
+        seed(&host, "/project", &[("src/main.rs", "keep out")]);
+        let mut plugin = FileMarks::default();
+
+        let shown = plugin.present_tab("/project", MAIN).unwrap();
+        assert_eq!(shown.title, None);
+        assert_eq!(shown.tooltip.as_deref(), Some("/project/src/main.rs\n【keep out】"));
+        // A file with no note keeps the tab the IDE draws, and so does a path
+        // that belongs to another project.
+        assert!(plugin.present_tab("/project", "/project/src/other.rs").is_none());
+        assert!(plugin.present_tab("/elsewhere", MAIN).is_none());
+
+        // The host keeps what it was told, so writing a note asks it again.
+        host.select_paths(&[MAIN]);
+        host.answer_next_prompt(Some(&["the entry point"]));
+        plugin.run_command("add-remark", &host.invocation(), None).unwrap();
+        assert_eq!(host.tab_title_refreshes(), vec![("/project".to_owned(), Some("src/main.rs".to_owned()))]);
+    }
+
+    #[test]
+    fn the_settings_say_how_a_tab_reads() {
+        let host = install();
+        host.add_file(MAIN, "fn main() {}\n");
+        seed(&host, "/project", &[("src/main.rs", "keep out")]);
+        let mut plugin = FileMarks::default();
+
+        // By default only the tooltip carries the note.
+        assert_eq!(plugin.present_tab("/project", MAIN).unwrap().title, None);
+
+        host.set_setting(SETTING_TITLE_APPEND, "true");
+        assert_eq!(plugin.present_tab("/project", MAIN).unwrap().title.as_deref(), Some("main.rs — keep out"));
+
+        // Replacing the name wins over appending to it.
+        host.set_setting(SETTING_TITLE_REPLACE, "true");
+        assert_eq!(plugin.present_tab("/project", MAIN).unwrap().title.as_deref(), Some("keep out"));
+
+        // With every setting off the tab is the one the IDE draws.
+        host.set_setting(SETTING_TOOLTIP, "false");
+        host.set_setting(SETTING_TITLE_REPLACE, "false");
+        host.set_setting(SETTING_TITLE_APPEND, "false");
+        assert!(plugin.present_tab("/project", MAIN).is_none());
+    }
+
+    #[test]
+    fn a_changed_setting_asks_for_the_tabs_again() {
+        let host = install();
+        let mut plugin = FileMarks::default();
+        let changed = Event::Other { kind: "settings-changed".into(), data: "[\"tabTooltip\"]".into() };
+        plugin.handle_events(&[changed], &host.invocation());
+        assert_eq!(host.tab_title_refreshes(), vec![("/project".to_owned(), None)]);
+    }
+
+    #[test]
+    fn the_settings_button_opens_the_plugin_s_own_settings() {
+        let host = install();
+        let mut plugin = FileMarks::default();
+        plugin.handle(VIEW, ViewEvent::Button(BTN_SETTINGS.into()), &host.invocation()).unwrap();
+        assert_eq!(host.opened_settings(), vec![None]);
     }
 }

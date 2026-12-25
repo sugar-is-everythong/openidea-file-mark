@@ -1,4 +1,4 @@
-package openidea:plugin@1.10.0;
+package openidea:plugin@1.26.0;
 
 /// Writes to the IDE log, tagged with the plugin id.
 interface log {
@@ -18,6 +18,27 @@ interface ui {
         command: option<string>,
     }
 
+    /// An action in a status bar item's menu (API 1.14).
+    record status-menu-action {
+        /// Up to 256 bytes, one line.
+        label: string,
+        /// Secondary text shown after the label, such as a URL (up to 256 bytes).
+        description: option<string>,
+        /// The id of a command the plugin declares, run when the entry is chosen.
+        command: string,
+        /// Passed to the command as its argument (up to 64 KiB).
+        argument: option<string>,
+    }
+
+    /// An entry of a status bar item's menu (API 1.14).
+    variant status-menu-entry {
+        action(status-menu-action),
+        /// A line between groups of actions.
+        separator,
+        /// A caption above a group (up to 256 bytes, one line).
+        header(string),
+    }
+
     record pick-item {
         /// Returned when the item is chosen.
         key: string,
@@ -32,6 +53,45 @@ interface ui {
         number(f64),
         /// At most 1024 bytes.
         text(string),
+    }
+
+    /// A highlight rule for Run and Debug console output (API 1.12).
+    record console-rule {
+        /// A regular expression (at most 512 bytes) in the syntax shared by
+        /// Rust's `regex` and JavaScript: no inline flags, named groups,
+        /// lookaround, backreferences, `\A`, `\z`, `\p`, POSIX classes or
+        /// repeated groups such as `(…)+`. A pattern that could take too long
+        /// on a long line is `invalid`. It sees the first 2000 characters of a line.
+        pattern: string,
+        ignore-case: bool,
+        /// A console palette colour: `black`, `red`, `green`, `yellow`,
+        /// `blue`, `magenta`, `cyan`, `white`, or one of them with `bright-`
+        /// (`bright-red`). The colour scheme's Console Colors decide how they
+        /// look. Unknown names are ignored.
+        foreground: option<string>,
+        /// A palette colour behind the text, as `foreground`.
+        background: option<string>,
+        /// Any of `bold`, `italic`, `underline`, `strikethrough`, `dim`.
+        /// Unknown names are ignored.
+        styles: list<string>,
+        /// Style the whole line instead of only the matched text.
+        whole-line: bool,
+        /// A disabled rule keeps its place in the list but never matches.
+        enabled: bool,
+    }
+
+    /// A clickable link rule for Run and Debug console output (API 1.21): matches
+    /// trigger one of the plugin's declared commands with `{ text, line, argument }`.
+    record console-link-rule {
+        pattern: string,
+        ignore-case: bool,
+        /// The id of a command the plugin declares under `[[contributes.commands]]`.
+        command: string,
+        argument: option<string>,
+        tooltip: option<string>,
+        foreground: option<string>,
+        styles: list<string>,
+        enabled: bool,
     }
 
     /// A notification button that runs one of the plugin's commands.
@@ -65,6 +125,28 @@ interface ui {
     set-window-status-item: func(id: string, item: status-item) -> result<_, error>;
     /// Removes this window's override, falling back to the global item.
     remove-window-status-item: func(id: string) -> result<_, error>;
+    /// `set-status-item` with a menu (API 1.14): clicking the item opens the
+    /// menu anchored to it instead of running the item's command, and choosing
+    /// an action runs its command in that window. At most 64 entries. An empty
+    /// menu is the same as `set-status-item`. An action naming a command the
+    /// plugin does not declare fails the call and changes nothing.
+    set-status-item-menu: func(id: string, item: status-item, menu: list<status-menu-entry>) -> result<_, error>;
+    /// `set-window-status-item` with a menu, as `set-status-item-menu` (API 1.14).
+    set-window-status-item-menu: func(id: string, item: status-item, menu: list<status-menu-entry>) -> result<_, error>;
+    /// Replaces the plugin's console highlight rules (API 1.12); an empty
+    /// list removes them. Every window applies them to the stdout and stderr
+    /// lines of its Run and Debug consoles; the plugin never sees the output.
+    /// The first enabled whole-line rule that matches a line styles it,
+    /// instead of the colour of its log level; each enabled match-only rule
+    /// styles its matches on top, an earlier rule winning where matches
+    /// overlap. A rule's colours and styles replace the program's own. Rules
+    /// of several plugins apply in plugin id order. At most 100 rules; an
+    /// invalid one fails the call and keeps the previous rules. They go
+    /// away when the plugin stops. Needs no capability.
+    set-console-rules: func(rules: list<console-rule>) -> result<_, error>;
+    /// Replaces the plugin's clickable console link rules (API 1.21); an empty
+    /// list removes them. Each enabled rule must name a command the plugin declares.
+    set-console-links: func(rules: list<console-link-rule>) -> result<_, error>;
     /// Sets the plugin's context key `key`, which `when` clauses test as
     /// `plugin.<id>.<key>`, in the window the current command or event came
     /// from (every window when there is none). A window's value takes
@@ -75,6 +157,21 @@ interface ui {
     remove-context: func(key: string);
     /// Copies `text` to the system clipboard. Requires `clipboard`.
     copy-to-clipboard: func(text: string) -> result<_, error>;
+    /// What `read-clipboard` found (API 1.11). Both `none`: the clipboard holds
+    /// neither text nor an image.
+    record clipboard-content {
+        text: option<string>,
+        /// An image (a screenshot), always as PNG bytes.
+        image: option<list<u8>>,
+    }
+    /// Reads the system clipboard of the user's machine (API 1.11). Requires
+    /// `clipboard.read`. Only in a command the user ran or a view action from
+    /// a window; anywhere else (event handlers, background and scheduled
+    /// work, web view messages, a command run through `command-runner`) it is
+    /// `denied`, so nothing reads the clipboard behind the user's back. Text
+    /// or an image over 16 MiB fails the call. In a remote project the user
+    /// confirms first; refusing is `denied`.
+    read-clipboard: func() -> result<clipboard-content, error>;
     /// Opens an `http://` or `https://` URL in the user's default browser.
     open-url: func(url: string) -> result<_, error>;
     /// Shows a list and waits for the chosen key, or `none` when dismissed.
@@ -82,11 +179,50 @@ interface ui {
     /// or file action in its editor's window; `invalid` otherwise.
     /// Needs no capability. Waiting doesn't count against the call's budget.
     pick: func(title: string, items: list<pick-item>) -> result<option<string>, error>;
+    /// `pick`, shown as the native list popup at `line` (0-based) of `path` when
+    /// that file's editor is visible in the call's window (API 1.22); elsewhere it
+    /// falls back to the centred `pick`. Same rules as `pick`: the chosen key is
+    /// returned (or `none` when dismissed), waiting doesn't count against the
+    /// call's budget, and it is `invalid` outside a window. An out-of-range line
+    /// also falls back to the centred `pick`.
+    pick-at: func(title: string, path: string, line: u32, items: list<pick-item>) -> result<option<string>, error>;
     /// Native folder chooser; an absolute path, or `none` when dismissed.
     /// Only from a command or event of a window; waiting is excluded from the budget.
     pick-directory: func(title: string, initial: option<string>) -> result<option<string>, error>;
+    record file-filter {
+        name: string,
+        extensions: list<string>,
+    }
+    record file-dialog {
+        save: bool,
+        name: option<string>,
+        filters: list<file-filter>,
+    }
+    /// Choose an existing file or a save destination in the calling window.
+    /// Returns an absolute host path or none on cancellation. Requires an interactive call.
+    pick-file: func(title: string, dialog: file-dialog) -> result<option<string>, error>;
     /// Like `pick`, with any number of items chosen.
     pick-many: func(title: string, items: list<pick-item>) -> result<option<list<string>>, error>;
+    /// A search is scoped to one interactive call. The guest answers on the
+    /// same instance, without a second invocation while the picker is open.
+    record pick-query {
+        text: string,
+        cursor: option<string>,
+    }
+    record pick-page {
+        items: list<pick-item>,
+        next: option<string>,
+    }
+    variant pick-step {
+        search(pick-query),
+        finished(option<list<string>>),
+    }
+    /// Opens a filtered picker and waits for a lookup or the final answer.
+    /// Only one search picker may be open per call. No new permissions.
+    pick-search: func(title: string, initial: list<pick-item>, multiple: bool) -> result<pick-step, error>;
+    /// Reply to the last lookup with a page or a retryable message, then
+    /// wait again. Superseded replies are ignored. Dismissal finishes with none.
+    pick-reply: func(page: result<pick-page, string>) -> result<pick-step, error>;
     /// Asks for a line of text, pre-filled with `value`; `none` when dismissed.
     /// Same rules as `pick`.
     input: func(prompt: string, value: option<string>) -> result<option<string>, error>;
@@ -97,11 +233,30 @@ interface ui {
     /// Asks for confirmation with OK and Cancel: `true` on OK, `false` on
     /// Cancel or Escape. Same rules as `pick`.
     confirm: func(title: string, body: string) -> result<bool, error>;
+    /// Shows an info, warning or error dialog with one OK button (API 1.23).
+    /// Waits until dismissed, including Escape. Same rules as `confirm`.
+    message: func(kind: notification-level, title: string, body: string) -> result<_, error>;
     /// The IDE's UI language as a BCP 47 tag (`en`, `fr`, `zh-CN`, …); it
     /// follows a change of language. For the text the plugin builds itself:
     /// the strings of its manifest and views are translated from
     /// `locales/<tag>.json`.
     locale: func() -> string;
+    /// Whether the IDE window is light or dark (API 1.26).
+    enum color-scheme {
+        light,
+        dark,
+    }
+    /// The active theme's appearance, as HTML views see it in `data-theme`:
+    /// it follows a theme change and the OS light/dark setting. High
+    /// Contrast is `dark`. Read it when the colours are chosen.
+    appearance: func() -> color-scheme;
+    /// Returns the HTTP Client environment selected in the calling window for
+    /// `path`, or the one selected there last when `path` is none.
+    http-environment: func(path: option<string>) -> option<string>;
+    /// Sets the active HTTP Client environment in the calling window for `path`
+    /// (or the active `.http` editor when `path` is none), syncing the native
+    /// `.http` toolbar dropdown immediately.
+    set-http-environment: func(path: option<string>, environment: option<string>) -> result<_, error>;
 }
 
 /// Persistent key-value storage of the plugin (survives restarts and idle
@@ -122,14 +277,16 @@ interface command-runner {
     use types.{error};
     /// Only in commands/events of a window. Returns a plugin command's value,
     /// or none for IDE actions; unknown ids are not-found. Nested calls are bounded.
+    /// A confirmed `destructive` MCP tool call in a window may also run this plugin's
+    /// own `pluginExecutor.<plugin-id>.run` and `.debug` (OpenIDEA with API 1.26).
     /// Requires high-risk `ide.commands`, except for this plugin's own commands.
     execute: func(id: string, arg: option<string>) -> result<option<string>, error>;
 }
 
-/// Requests to the language servers the IDE runs (API 1.9).
+/// Requests and read-only semantic queries against running IDE language servers (API 1.9; semantic queries API 1.21).
 interface language-servers {
-    use types.{error};
-    use workspace.{project};
+    use types.{error, location, position};
+    use workspace.{project, symbol-info};
 
     /// Sends `method` to the server named `server` (the `name` of its
     /// `[[language-servers]]` entry in the language definition, e.g. `phoxite`)
@@ -151,6 +308,24 @@ interface language-servers {
 
     /// The same for a notification: no answer is awaited.
     notify: func(project: borrow<project>, server: string, method: string, params: option<string>) -> result<_, error>;
+
+    /// Resolves declaration targets at `at` through running language servers (`code.semantics`, API 1.21).
+    definition: func(project: borrow<project>, path: string, at: position) -> result<list<location>, error>;
+
+    /// Resolves type definition targets at `at` through running language servers (`code.semantics`, API 1.21).
+    type-definition: func(project: borrow<project>, path: string, at: position) -> result<list<location>, error>;
+
+    /// Resolves implementation targets at `at` through running language servers (`code.semantics`, API 1.21).
+    implementations: func(project: borrow<project>, path: string, at: position) -> result<list<location>, error>;
+
+    /// Finds references at `at`, capped at `limit` (`code.semantics`, API 1.21).
+    references: func(project: borrow<project>, path: string, at: position, limit: u32) -> result<list<location>, error>;
+
+    /// Reads resolved hover / type signature Markdown at `at` (`code.semantics`, API 1.21).
+    hover-info: func(project: borrow<project>, path: string, at: position) -> result<option<string>, error>;
+
+    /// Reads document outline symbols for a project path or read-only `jdt://` URI (`code.semantics`, API 1.21).
+    document-symbols: func(project: borrow<project>, path: string) -> result<list<symbol-info>, error>;
 }
 
 /// Per-plugin named, read-only Output tabs (API 1.4), with a 1 MiB UTF-8 ring buffer.

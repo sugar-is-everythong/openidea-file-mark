@@ -27,6 +27,40 @@ is set, a **×** beside it clears the filter in one click, and the toolbar stays
 on screen even when nothing matches. A row's context menu clears that mark. When more than one project has marks, a row says
 which project it belongs to. A project whose window is closed is not listed.
 
+## New in 0.2.0
+
+- **Editor tabs.** Hovering a marked file's tab shows its path and, under it, the
+  remark in `【】`. Three settings say how a tab reads: the remark in the tooltip
+  (on by default), the tab's name replaced by the remark, or the remark appended
+  after the tab's name. A gear button in the panel opens them.
+- **Click a row.** A row of the panel selects and focuses its path in the project
+  tree; a file row also opens its editor, a folder row only points at the tree.
+- **The notes file's icon.** `file-mark.json` wears the plugin's own flag,
+  whatever icon theme is in use.
+- **Languages.** Simplified Chinese, Traditional Chinese and English, following
+  the IDE's language.
+- **Permission note.** The install dialog now says why the write is asked for:
+  only to store the remarks, and only one file.
+- **Screenshots.** Three pictures sit at the top of the plugin's page.
+
+中文：0.2.0 的改动——鼠标停在有备注的文件标签上，悬浮提示显示路径，下一行是备注
+（用 `【】` 包起来）；新增三个设置：标签悬浮提示显示备注、标签名替换成备注、标签名
+后面接备注，面板里的齿轮按钮直接打开它们；面板里的每一行点击后都会在项目树里选中
+并聚焦，文件行还会打开编辑器，目录行只定位；`file-mark.json` 用插件自己的旗帜做
+图标，不受图标主题影响；界面支持简体中文、繁体中文和英文，跟随 IDE 语言；权限申请
+里说明了为什么需要写文件（只存备注、只写一个文件）；插件页面顶部有三张预览图。
+
+### Known quirk
+
+The project tree's view dropdown gains a **File Marks** entry. The IDE only lets
+a plugin select a path in its built-in tree once the plugin declares a pane of
+its own, so the manifest declares one; that pane rearranges nothing. 现在 IDE
+就这样设计的，我也没办法。
+
+中文：项目树左上角的视图下拉里会多出一个「File Marks」项。因为面板里的备注要能在
+项目树里定位，而 IDE 规定插件必须先声明一个自己的项目面板才能在内置项目树里选中
+文件——现在 IDE 就这样设计的，我也没办法；这个面板不改动任何东西。
+
 ## Where the notes live
 
 `file-mark.json`, in the project's own root — one file per project, and the
@@ -75,7 +109,7 @@ So the grant is `project.read` (Low risk) to put a note on the tree, and
 nothing else is written. The install dialog calls a high-risk capability
 equivalent to running code on the machine; what it buys here is one file the team
 can share, and the write goes to `file-mark.json` and to no other path. Needs the
-plugin API 1.10, so it installs on OpenIDEA 0.1.47 and on anything newer.
+plugin API 1.26.
 
 中文：写文件是本插件方案的核心，不是附带行为：它只创建和修改 `file-mark.json`
 这一个文件，里面只放备注，只在加/去备注时写，浏览列表时一个字节都不写。备注存在

@@ -1,0 +1,18 @@
+{
+  "File Marks": "文件标记",
+  "Add Remark…": "添加备注…",
+  "Edit Remark…": "编辑备注…",
+  "Clear Remark": "清除备注",
+  "Add Icon…": "添加图标…",
+  "Show the remark in the tab's tooltip": "标签悬浮提示显示备注",
+  "The tooltip of a marked file's editor tab shows its path and, under it, the remark.": "有备注的文件，编辑器标签的悬浮提示里显示路径，备注在下一行。",
+  "Replace the tab's name with the remark": "标签名替换成备注",
+  "A marked file's editor tab is named by its remark instead of its file name. Takes precedence over appending.": "有备注的文件，编辑器标签用备注代替文件名；优先于“标签后接备注”。",
+  "Append the remark after the tab's name": "标签名后面接备注",
+  "A marked file's editor tab reads as its file name, then the remark.": "有备注的文件，编辑器标签显示为文件名，后面跟备注。",
+  "Only to store the remarks; it edits just one file.": "仅仅为了存储备注内容，只编辑了一个文件",
+  "Settings": "设置",
+  "The File Marks panel, listing a project's remarks as a tree.": "文件标记面板，以树形列出项目的全部备注。",
+  "A marked file's editor tab: the remark after its name, and the path and the remark in its tooltip.": "有备注的文件标签：标签名后面接备注，悬浮提示里显示路径和备注。",
+  "The plugin's settings: the remark in the tab's tooltip, the tab's name replaced by the remark, the remark appended after the tab's name.": "插件设置：标签悬浮提示显示备注、标签名替换成备注、标签名后面接备注。"
+}

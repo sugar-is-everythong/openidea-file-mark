@@ -1,0 +1,22 @@
+{
+  "properties": {
+    "tabTooltip": {
+      "type": "boolean",
+      "title": "Show the remark in the tab's tooltip",
+      "description": "The tooltip of a marked file's editor tab shows its path and, under it, the remark.",
+      "default": true
+    },
+    "tabTitleReplace": {
+      "type": "boolean",
+      "title": "Replace the tab's name with the remark",
+      "description": "A marked file's editor tab is named by its remark instead of its file name. Takes precedence over appending.",
+      "default": false
+    },
+    "tabTitleAppend": {
+      "type": "boolean",
+      "title": "Append the remark after the tab's name",
+      "description": "A marked file's editor tab reads as its file name, then the remark.",
+      "default": false
+    }
+  }
+}
