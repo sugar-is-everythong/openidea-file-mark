@@ -1,3 +1,7 @@
+## 0.2.1
+
+- Improvements.
+
 ## 0.2.0
 
 - Hovering a marked file's editor tab shows its path and, under it, the remark.

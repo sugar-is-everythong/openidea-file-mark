@@ -1,6 +1,6 @@
 id = "sugar-is-everythong.file-marks"
 name = "File Marks 文件标记"
-version = "0.2.0"
+version = "0.2.1"
 description = "文件树标注。Notes on the project tree. 在项目树的文件名后面写一句备注，本项目的备注在 File Marks 窗口列出；备注只存进项目根目录的 file-mark.json，这是本插件唯一写的文件——写成项目里的文件是为了多人开发：提交进仓库全组看到同一份，换台机器 clone 就带走，也能手改、可以 .gitignore。A note after a file's name in the project tree, this project's notes listed in the File Marks window; notes live in the project's own file-mark.json, the only file this plugin writes — keeping them in the project is what makes them shared: commit them and the whole team reads the same remarks, clone elsewhere and they travel. 已知问题：项目树左上角的视图下拉里会多出一个「File Marks」项。因为面板里的备注要能在项目树里定位，而 IDE 规定插件必须先声明一个自己的项目面板才能在内置项目树里选中文件——现在 IDE 就这样设计的，我也没办法，这个面板不改动任何东西。 Known quirk: the Project tree's view dropdown gains a 'File Marks' entry, because the IDE only lets a plugin select a path in its built-in tree once the plugin declares a pane of its own — that is how the IDE is designed today and the plugin cannot avoid it; the pane itself changes nothing."
 authors = ["sugar-is-everythong"]
 license = "Apache-2.0"

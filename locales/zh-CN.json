@@ -12,6 +12,7 @@
   "A marked file's editor tab reads as its file name, then the remark.": "有备注的文件，编辑器标签显示为文件名，后面跟备注。",
   "Only to store the remarks; it edits just one file.": "仅仅为了存储备注内容，只编辑了一个文件",
   "Settings": "设置",
+  "Expand All": "全部展开",
   "The File Marks panel, listing a project's remarks as a tree.": "文件标记面板，以树形列出项目的全部备注。",
   "A marked file's editor tab: the remark after its name, and the path and the remark in its tooltip.": "有备注的文件标签：标签名后面接备注，悬浮提示里显示路径和备注。",
   "The plugin's settings: the remark in the tab's tooltip, the tab's name replaced by the remark, the remark appended after the tab's name.": "插件设置：标签悬浮提示显示备注、标签名替换成备注、标签名后面接备注。"

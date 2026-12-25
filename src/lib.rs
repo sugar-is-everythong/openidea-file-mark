@@ -43,6 +43,7 @@ const DIR: &str = "dir";
 const BTN_FILTER: &str = "filter";
 const BTN_CLEAR_FILTER: &str = "clear-filter";
 const BTN_MODE: &str = "mode";
+const BTN_EXPAND_ALL: &str = "expand-all";
 const BTN_SETTINGS: &str = "settings";
 /// The IDE's own Project tree, where a row of the panel points.
 const PROJECT_PANE: &str = "project";
@@ -124,6 +125,11 @@ impl Views for FileMarks {
         }
         let mode = if self.flat { "Tree" } else { "Flat" };
         view = view.button(Button::new(BTN_MODE, mode).icon(if self.flat { "structure" } else { "list" }));
+        // The list has no folders to open, so a button that opens them all
+        // would do nothing there.
+        if !self.flat {
+            view = view.button(Button::new(BTN_EXPAND_ALL, "Expand All").icon("expand-all"));
+        }
         // The settings live in the IDE's own page, which is the only place a
         // value can be written; this is the way there from the panel.
         view = view.button(Button::new(BTN_SETTINGS, "Settings").icon("settings"));
@@ -138,7 +144,7 @@ impl Views for FileMarks {
         Ok(view)
     }
 
-    fn handle(&mut self, view: &str, event: ViewEvent, _ctx: &Invocation) -> Result<(), Error> {
+    fn handle(&mut self, view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
         if view != VIEW {
             return Err(Error::NotFound(format!("view {view}")));
         }
@@ -172,6 +178,10 @@ impl Views for FileMarks {
                 self.flat = !self.flat;
                 host::refresh_view(VIEW);
             }
+            ViewEvent::Button(button) if button == BTN_EXPAND_ALL => {
+                self.closed.clear();
+                host::refresh_view(VIEW);
+            }
             ViewEvent::Button(button) if button == BTN_SETTINGS => {
                 host::open_settings(None)?;
             }
@@ -184,6 +194,14 @@ impl Views for FileMarks {
                 host::refresh_view(VIEW);
             }
             ViewEvent::Collapse(key) => {
+                // Closing a folder closes the folders inside it too, so that
+                // opening it again shows a closed tree rather than everything
+                // that was open before. Opening stays one row at a time.
+                if let Some(path) = unkey(&key, MARK).or_else(|| unkey(&key, DIR)) {
+                    if let Ok(all) = listed(ctx) {
+                        self.closed.extend(inside(&all, &path));
+                    }
+                }
                 self.closed.insert(key);
                 host::refresh_view(VIEW);
             }
@@ -717,6 +735,31 @@ fn tree(entries: &[&Entry], closed: &BTreeSet<String>) -> Vec<TreeItem> {
         }
     }
     items
+}
+
+/// The keys of the folder rows inside `path`, keyed as [`tree`] keys them: a
+/// folder that carries a mark is a `mark:` row and one that only holds the
+/// structure is a `dir:` row, and closing a folder has to name both.
+fn inside(entries: &[Entry], path: &str) -> Vec<String> {
+    let marked: BTreeSet<&str> = entries.iter().map(|entry| entry.path.as_str()).collect();
+    let mut folders = BTreeSet::new();
+    for entry in entries {
+        let parts: Vec<&str> = entry.rel.split('/').collect();
+        let mut folder = entry.root.clone();
+        folders.insert(folder.clone());
+        for part in parts.iter().take(parts.len().saturating_sub(1)) {
+            folder = join(&folder, part);
+            folders.insert(folder.clone());
+        }
+        if entry.dir {
+            folders.insert(entry.path.clone());
+        }
+    }
+    folders
+        .into_iter()
+        .filter(|folder| folder.strip_prefix(path).is_some_and(|rest| rest.starts_with(['/', '\\'])))
+        .map(|folder| view_key(if marked.contains(folder.as_str()) { MARK } else { DIR }, &folder))
+        .collect()
 }
 
 /// The rows of the tree, each keyed by the path it stands for.
@@ -1347,6 +1390,31 @@ mod tests {
     }
 
     #[test]
+    fn closing_a_folder_closes_the_folders_inside_it_and_the_toolbar_opens_them_all() {
+        let host = install();
+        host.add_file("/project/src/app/main.rs", "x");
+        host.add_file("/project/src/lib.rs", "x");
+        seed(&host, "/project", &[("src/app/main.rs", "the entry"), ("src/lib.rs", "keep out")]);
+        let mut plugin = FileMarks::default();
+        let src = view_key(DIR, "/project/src");
+        let app = view_key(DIR, "/project/src/app");
+
+        plugin.handle(VIEW, ViewEvent::Collapse(src.clone()), &host.invocation()).unwrap();
+        let items = rows(&plugin.render(VIEW, None, &host.invocation()).unwrap());
+        let folder = items.iter().find(|item| item.key == app).unwrap();
+        assert!(folder.expandable && !folder.expanded, "the folder inside closes with its parent");
+
+        // Opening the parent again leaves what it closed closed.
+        plugin.handle(VIEW, ViewEvent::Expand(src), &host.invocation()).unwrap();
+        let items = rows(&plugin.render(VIEW, None, &host.invocation()).unwrap());
+        assert!(!items.iter().find(|item| item.key == app).unwrap().expanded, "opening is one row at a time");
+
+        plugin.handle(VIEW, ViewEvent::Button(BTN_EXPAND_ALL.into()), &host.invocation()).unwrap();
+        let items = rows(&plugin.render(VIEW, None, &host.invocation()).unwrap());
+        assert!(items.iter().filter(|item| item.expandable).all(|item| item.expanded), "the button opens every folder");
+    }
+
+    #[test]
     fn a_row_carries_the_glyph_the_ide_draws_for_that_kind_of_file() {
         assert_eq!(file_icon("main.rs"), "file-rust");
         assert_eq!(file_icon("CARGO.TOML"), "file-cargo", "the name is read before the extension");
@@ -1423,7 +1491,7 @@ mod tests {
         let view = plugin.render(VIEW, None, &host.invocation()).unwrap();
         assert!(matches!(view.body, Body::Message(_)));
         let ids: Vec<&str> = view.toolbar.iter().map(|button| button.id.as_str()).collect();
-        assert_eq!(ids, [BTN_FILTER, BTN_CLEAR_FILTER, BTN_MODE, BTN_SETTINGS], "the way out stays on screen");
+        assert_eq!(ids, [BTN_FILTER, BTN_CLEAR_FILTER, BTN_MODE, BTN_EXPAND_ALL, BTN_SETTINGS], "the way out stays on screen");
         assert_eq!(view.status.as_deref(), Some("0 of 1 marks match"));
     }
 

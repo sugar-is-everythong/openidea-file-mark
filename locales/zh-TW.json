@@ -12,6 +12,7 @@
   "A marked file's editor tab reads as its file name, then the remark.": "有備註的檔案，編輯器標籤顯示為檔案名稱，後面跟備註。",
   "Only to store the remarks; it edits just one file.": "僅僅為了儲存備註內容，只編輯了一個檔案",
   "Settings": "設定",
+  "Expand All": "全部展開",
   "The File Marks panel, listing a project's remarks as a tree.": "檔案標記面板，以樹形列出專案的全部備註。",
   "A marked file's editor tab: the remark after its name, and the path and the remark in its tooltip.": "有備註的檔案標籤：標籤名稱後面接備註，懸浮提示裡顯示路徑和備註。",
   "The plugin's settings: the remark in the tab's tooltip, the tab's name replaced by the remark, the remark appended after the tab's name.": "外掛設定：標籤懸浮提示顯示備註、標籤名稱替換成備註、標籤名稱後面接備註。"
